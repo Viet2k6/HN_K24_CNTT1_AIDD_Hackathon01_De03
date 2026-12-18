@@ -4,6 +4,7 @@ import com.fitslot.dto.CreateBookingRequest;
 import com.fitslot.exception.ApiException;
 import com.fitslot.model.Booking;
 import com.fitslot.model.BookingStatus;
+import com.fitslot.model.CancelledBy;
 import com.fitslot.model.ClassCategory;
 import com.fitslot.model.RescheduleLog;
 import com.fitslot.model.Trainer;
@@ -15,6 +16,7 @@ import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.time.format.ResolverStyle;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Map;
 import org.springframework.beans.factory.annotation.Value;
@@ -241,6 +243,58 @@ public class BookingService {
 
     List<RescheduleLog> history = rescheduleLogRepository.findByBookingIdOrderByIdAsc(bookingId);
     return Map.of("booking", saved, "fee", fee, "history", history);
+  }
+
+  @Transactional
+  public Booking cancelBooking(Long bookingId, String rawCancelledBy) {
+    Booking booking = findBooking(bookingId);
+    if (booking.getStatus() != BookingStatus.BOOKED) {
+      throw new ApiException(
+          HttpStatus.CONFLICT,
+          "Only BOOKED sessions can be cancelled (current status: " + booking.getStatus() + ")");
+    }
+    if (rawCancelledBy == null || rawCancelledBy.trim().isEmpty()) {
+      throw new ApiException(HttpStatus.BAD_REQUEST, "cancelledBy is required (MEMBER or GYM)");
+    }
+    CancelledBy cancelledBy;
+    try {
+      cancelledBy = CancelledBy.valueOf(rawCancelledBy.trim().toUpperCase());
+    } catch (IllegalArgumentException ex) {
+      throw new ApiException(
+          HttpStatus.BAD_REQUEST, "Invalid cancelledBy: " + rawCancelledBy + " (must be MEMBER or GYM)");
+    }
+
+    LocalDate today = getToday();
+    long daysBefore = ChronoUnit.DAYS.between(today, booking.getSessionDate());
+
+    int cancelFee;
+    int refundAmount;
+    if (cancelledBy == CancelledBy.GYM) {
+      cancelFee = 0;
+      refundAmount = booking.getPrice() + booking.getRescheduleFee();
+    } else {
+      if (daysBefore < 0) {
+        // No-show rule (docs/spec.md): sessionDate < TODAY, still BOOKED -> 100% penalty, 0 refund
+        cancelFee = booking.getPrice();
+        refundAmount = 0;
+      } else if (daysBefore == 0) {
+        cancelFee = roundToThousand(booking.getPrice() * 0.50);
+        refundAmount = booking.getPrice() - cancelFee;
+      } else if (daysBefore <= 2) {
+        cancelFee = roundToThousand(booking.getPrice() * 0.30);
+        refundAmount = booking.getPrice() - cancelFee;
+      } else {
+        cancelFee = 0;
+        refundAmount = booking.getPrice();
+      }
+    }
+
+    booking.setCancelFee(cancelFee);
+    booking.setRefundAmount(refundAmount);
+    booking.setCancelledBy(cancelledBy);
+    booking.setCancelledDate(today);
+    booking.setStatus(BookingStatus.CANCELLED);
+    return bookingRepository.save(booking);
   }
 
   private boolean trainerIsBusy(Trainer trainer, LocalDate date, LocalTime start) {
