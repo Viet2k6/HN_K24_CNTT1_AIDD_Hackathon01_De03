@@ -1,0 +1,10 @@
+.idea/
+*.iml
+*.log
+.env
+**/.env
+**/build/
+**/.gradle/
+**/node_modules/
+**/dist/
+1797524447922-aidd_hackathon01_exam03pdf.pdf
