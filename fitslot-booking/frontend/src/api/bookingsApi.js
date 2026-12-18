@@ -14,9 +14,10 @@ export async function fetchTrainers() {
   return parseResponse(await fetch("/api/trainers"));
 }
 
-export async function fetchBookings({ status = "" } = {}) {
+export async function fetchBookings({ status = "", category = "" } = {}) {
   const params = new URLSearchParams();
   if (status) params.set("status", status);
+  if (category) params.set("category", category);
   const query = params.toString();
   return parseResponse(await fetch(`/api/bookings${query ? `?${query}` : ""}`));
 }
@@ -29,4 +30,8 @@ export async function createBooking(payload) {
       body: JSON.stringify(payload),
     })
   );
+}
+
+export async function checkInBooking(id) {
+  return parseResponse(await fetch(`/api/bookings/${id}/check-in`, { method: "POST" }));
 }
